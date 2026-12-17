@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase/client';
 import { buildIndex, layoutGraph } from '@/lib/layout';
+import { branchGraph, branchLabel, branchOptions } from '@/lib/branch';
 import { fullName, lifespan, type Graph, type Person, type Role } from '@/lib/types';
 import TreeCanvas, { type CanvasHandle } from './TreeCanvas';
 import PersonPanel from './PersonPanel';
@@ -19,7 +20,7 @@ type Editor =
   | { mode: 'createLinked'; title: string; anchorId: string; kind: RelKind; opts: RelateOpts };
 
 export default function Workspace({
-  treeId, treeName, role, userId, initial,
+  treeId, treeName, role, userId, initial, initialBranch = null,
 }: {
   treeId: string;
   treeName: string;
@@ -27,9 +28,12 @@ export default function Workspace({
   role: Role;
   userId: string;
   initial: Graph;
+  initialBranch?: string | null;
 }) {
   const [graph, setGraph] = useState<Graph>(initial);
   const [selected, setSelected] = useState<string | null>(null);
+  /** Root person of the family branch on screen; null = the whole tree. */
+  const [branch, setBranch] = useState<string | null>(initialBranch);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [relate, setRelate] = useState<{ kind: RelKind; anchorId: string } | null>(null);
   const [showMembers, setShowMembers] = useState(false);
@@ -121,7 +125,49 @@ export default function Workspace({
   }, [graph.persons, photos, sb]);
 
   const ix = useMemo(() => buildIndex(graph), [graph]);
-  const layout = useMemo(() => layoutGraph(graph), [graph]);
+
+  /* ---- family branches: one ancestor's family at a time ---- */
+  const activeBranch = branch && ix.persons.has(branch) ? branch : null;
+  const view = useMemo(
+    () => (activeBranch ? branchGraph(graph, ix, activeBranch) : graph),
+    [graph, ix, activeBranch],
+  );
+  const inView = useMemo(() => new Set(view.persons.map((p) => p.id)), [view]);
+  const branches = useMemo(() => branchOptions(graph, ix), [graph, ix]);
+  const branchName = activeBranch ? branchLabel(ix, activeBranch) : null;
+  const branchGens = useMemo(() => [...new Set(branches.map((b) => b.gen))].sort((a, b) => a - b), [branches]);
+
+  const layout = useMemo(() => layoutGraph(view), [view]);
+
+  // keep ?branch= in the address bar so each family has its own link
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (activeBranch) url.searchParams.set('branch', activeBranch);
+    else url.searchParams.delete('branch');
+    if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+  }, [activeBranch]);
+
+  // Selecting someone outside the branch (a relative in the side panel, a
+  // search hit, a person just added) widens back to the whole tree.
+  const pendingFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeBranch && selected && ix.persons.has(selected) && !inView.has(selected)) {
+      pendingFocus.current = selected;
+      setBranch(null);
+    }
+  }, [activeBranch, selected, ix, inView]);
+
+  // re-frame the canvas whenever the branch changes
+  const firstBranch = useRef(true);
+  useEffect(() => {
+    if (firstBranch.current) { firstBranch.current = false; return; }
+    const raf = requestAnimationFrame(() => {
+      const id = pendingFocus.current;
+      pendingFocus.current = null;
+      if (id) canvas.current?.focus(id); else canvas.current?.fit();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeBranch]);
 
   const matches = useMemo(() => {
     const n = q.trim().toLowerCase();
@@ -289,13 +335,14 @@ export default function Workspace({
   /* ------------------------------------------------------------------ */
   /* import / export                                                     */
   /* ------------------------------------------------------------------ */
-  function exportJson() {
+  function exportJson(data: Graph = graph, family: string | null = null) {
+    const name = family ? `${treeName} - ${family}` : treeName;
     const blob = new Blob(
-      [JSON.stringify({ version: 1, tree: treeName, exported_at: new Date().toISOString(), ...graph }, null, 2)],
+      [JSON.stringify({ version: 1, tree: name, exported_at: new Date().toISOString(), ...data }, null, 2)],
       { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${treeName.replace(/[^\w-]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${name.replace(/[^\w-]+/g, '_')}-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -386,8 +433,28 @@ export default function Workspace({
         <span className="title">{treeName}</span>
         <span className="pill desktop-only">{role}</span>
         <span className="hint desktop-only">
-          {graph.persons.length} people · {layout.generations} generation{layout.generations === 1 ? '' : 's'}
+          {view.persons.length} people · {layout.generations} generation{layout.generations === 1 ? '' : 's'}
         </span>
+
+        {branches.length > 0 && (
+          <select
+            className="select branch-select desktop-only"
+            aria-label="Show one family"
+            value={activeBranch ?? ''}
+            onChange={(e) => { setSelected(null); setBranch(e.target.value || null); }}
+          >
+            <option value="">Whole tree</option>
+            {branchGens.map((g) => (
+              <optgroup key={g} label={`Generation ${g + 1}`}>
+                {branches.filter((b) => b.gen === g).map((b) => (
+                  <option key={b.rootId} value={b.rootId}>
+                    {b.label} ({b.size})
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
 
         <span className="spacer" />
 
@@ -402,7 +469,10 @@ export default function Workspace({
               {matches.slice(0, 30).map((m) => (
                 <button key={m.id} onClick={() => { setSelected(m.id); canvas.current?.focus(m.id); setQ(''); }}>
                   <div>{fullName(m)} {!m.living && '†'}</div>
-                  <div className="sub2">{lifespan(m) || 'no dates'}</div>
+                  <div className="sub2">
+                    {lifespan(m) || 'no dates'}
+                    {activeBranch && !inView.has(m.id) && ' · outside this family'}
+                  </div>
                 </button>
               ))}
             </div>
@@ -428,7 +498,7 @@ export default function Workspace({
         <div className="desktop-only">
           <button className="btn sm" onClick={() => setShowMembers(true)}>People with access</button>
           <button className="btn sm ghost" onClick={() => setShowHistory(true)}>History</button>
-          <button className="btn sm ghost" onClick={exportJson}>Export</button>
+          <button className="btn sm ghost" onClick={() => exportJson()}>Export</button>
           {canEdit && <button className="btn sm ghost" onClick={() => fileRef.current?.click()}>Import</button>}
           <SignOut />
         </div>
@@ -466,13 +536,28 @@ export default function Workspace({
                     }}
                   >
                     <div>{fullName(m)} {!m.living && '†'}</div>
-                    <div className="sub2">{lifespan(m) || 'no dates'}</div>
+                    <div className="sub2">
+                      {lifespan(m) || 'no dates'}
+                      {activeBranch && !inView.has(m.id) && ' · outside this family'}
+                    </div>
                   </button>
                 ))}
               </div>
             )}
           </div>
           <button className="btn sm ghost" onClick={() => { setSearchOpen(false); setQ(''); }}>Done</button>
+        </div>
+      )}
+
+      {activeBranch && (
+        <div className="branchbar">
+          <span>
+            Showing the family of <b>{branchName}</b>
+            <span className="hint"> · {view.persons.length} of {graph.persons.length} people</span>
+          </span>
+          <span className="spacer" />
+          <button className="btn sm ghost" onClick={() => exportJson(view, branchName)}>Export this family</button>
+          <button className="btn sm" onClick={() => { setSelected(null); setBranch(null); }}>Show whole tree</button>
         </div>
       )}
 
@@ -526,6 +611,11 @@ export default function Workspace({
             onRelate={(kind) => setRelate({ kind, anchorId: selectedPerson.id })}
             onDelete={removePerson}
             onUnlink={unlink}
+            onShowFamily={
+              (ix.childrenOf.get(selectedPerson.id) ?? []).length > 0 && activeBranch !== selectedPerson.id
+                ? () => setBranch(selectedPerson.id)
+                : undefined
+            }
           />
         )}
       </div>
@@ -580,6 +670,25 @@ export default function Workspace({
               {layout.generations === 1 ? '' : 's'} · you are {role}
             </p>
             <div className="sheet-list">
+              {branches.length > 0 && (
+                <div className="field" style={{ marginBottom: 6 }}>
+                  <label htmlFor="branch-mobile">Show one family</label>
+                  <select
+                    id="branch-mobile" className="select"
+                    value={activeBranch ?? ''}
+                    onChange={(e) => { setSelected(null); setBranch(e.target.value || null); setMenuOpen(false); }}
+                  >
+                    <option value="">Whole tree</option>
+                    {branchGens.map((g) => (
+                      <optgroup key={g} label={`Generation ${g + 1}`}>
+                        {branches.filter((b) => b.gen === g).map((b) => (
+                          <option key={b.rootId} value={b.rootId}>{b.label} ({b.size})</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+              )}
               <button className="btn" onClick={() => { setMenuOpen(false); setShowMembers(true); }}>
                 People with access
               </button>

@@ -5,12 +5,21 @@ import type { Person, Union, ParentChild, Role } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export default async function TreePage({ params }: { params: Promise<{ treeId: string }> }) {
+export default async function TreePage({
+  params, searchParams,
+}: {
+  params: Promise<{ treeId: string }>;
+  searchParams: Promise<{ branch?: string | string[] }>;
+}) {
   const { treeId } = await params;
+  const { branch } = await searchParams;
   const supabase = await createClient();
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect(`/login?next=/t/${treeId}`);
+  if (!user) {
+    const back = typeof branch === 'string' ? `/t/${treeId}?branch=${branch}` : `/t/${treeId}`;
+    redirect(`/login?next=${encodeURIComponent(back)}`);
+  }
 
   const { data: tree } = await supabase
     .from('trees').select('id, name, owner_id').eq('id', treeId).maybeSingle();
@@ -33,6 +42,7 @@ export default async function TreePage({ params }: { params: Promise<{ treeId: s
       isOwner={tree.owner_id === user.id}
       role={membership.role as Role}
       userId={user.id}
+      initialBranch={typeof branch === 'string' ? branch : null}
       initial={{
         persons: (persons.data ?? []) as Person[],
         unions: (unions.data ?? []) as Union[],

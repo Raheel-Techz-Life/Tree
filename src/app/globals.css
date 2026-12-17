@@ -129,6 +129,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar .title { font-weight: 650; margin-right: 2px; }
 .topbar .spacer { flex: 1 1 auto; }
 
+.branch-select { width: auto; max-width: 260px; padding: 4px 8px; font-size: 13px; }
+.branchbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 0 auto;
+  padding: 6px 12px; font-size: 13px;
+  background: var(--accent-soft); border-bottom: 1px solid var(--line);
+}
+.branchbar .spacer { flex: 1 1 auto; }
+
 .searchwrap { position: relative; }
 .searchwrap .input { width: 190px; }
 .results {

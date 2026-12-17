@@ -21,6 +21,7 @@ export default function PersonPanel({
   onRelate,
   onDelete,
   onUnlink,
+  onShowFamily,
 }: {
   rootRef?: (el: HTMLElement | null) => void;
   person: Person;
@@ -34,6 +35,8 @@ export default function PersonPanel({
   onRelate: (kind: 'spouse' | 'child' | 'parent' | 'sibling') => void;
   onDelete: () => void;
   onUnlink: (kind: 'parent' | 'child' | 'spouse', otherId: string) => void;
+  /** Narrow the canvas to this person's descendants; absent when it makes no sense. */
+  onShowFamily?: () => void;
 }) {
   const get = (id: string) => ix.persons.get(id);
   const parents = (ix.parentsOf.get(person.id) ?? []).map(get).filter(Boolean) as Person[];
@@ -122,6 +125,12 @@ export default function PersonPanel({
           )}
           {person.occupation && (<><dt>Occupation</dt><dd>{person.occupation}</dd></>)}
         </dl>
+
+        {onShowFamily && (
+          <button className="btn sm" style={{ width: '100%', marginTop: 12 }} onClick={onShowFamily}>
+            Show only {person.given_name.trim() || 'this person'}&rsquo;s family
+          </button>
+        )}
 
         {person.notes && (
           <>
