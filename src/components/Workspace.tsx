@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase/client';
 import { buildIndex, layoutGraph } from '@/lib/layout';
-import { branchGraph, branchLabel, branchOptions } from '@/lib/branch';
+import { branchGraph, branchOptions, coupleLabel, familyTitle, type BranchMode } from '@/lib/branch';
 import { fullName, lifespan, type Graph, type Person, type Role } from '@/lib/types';
 import TreeCanvas, { type CanvasHandle } from './TreeCanvas';
 import PersonPanel from './PersonPanel';
@@ -34,6 +34,8 @@ export default function Workspace({
   const [selected, setSelected] = useState<string | null>(null);
   /** Root person of the family branch on screen; null = the whole tree. */
   const [branch, setBranch] = useState<string | null>(initialBranch);
+  /** 'line': daughters who married out are shown, their children are not. */
+  const [branchMode, setBranchMode] = useState<BranchMode>('line');
   const [editor, setEditor] = useState<Editor | null>(null);
   const [relate, setRelate] = useState<{ kind: RelKind; anchorId: string } | null>(null);
   const [showMembers, setShowMembers] = useState(false);
@@ -129,12 +131,13 @@ export default function Workspace({
   /* ---- family branches: one ancestor's family at a time ---- */
   const activeBranch = branch && ix.persons.has(branch) ? branch : null;
   const view = useMemo(
-    () => (activeBranch ? branchGraph(graph, ix, activeBranch) : graph),
-    [graph, ix, activeBranch],
+    () => (activeBranch ? branchGraph(graph, ix, activeBranch, branchMode) : graph),
+    [graph, ix, activeBranch, branchMode],
   );
   const inView = useMemo(() => new Set(view.persons.map((p) => p.id)), [view]);
   const branches = useMemo(() => branchOptions(graph, ix), [graph, ix]);
-  const branchName = activeBranch ? branchLabel(ix, activeBranch) : null;
+  const branchName = activeBranch ? familyTitle(ix, activeBranch) : null;
+  const branchCouple = activeBranch ? coupleLabel(ix, activeBranch) : null;
   const branchGens = useMemo(() => [...new Set(branches.map((b) => b.gen))].sort((a, b) => a - b), [branches]);
 
   const layout = useMemo(() => layoutGraph(view), [view]);
@@ -167,7 +170,7 @@ export default function Workspace({
       if (id) canvas.current?.focus(id); else canvas.current?.fit();
     });
     return () => cancelAnimationFrame(raf);
-  }, [activeBranch]);
+  }, [activeBranch, branchMode]);
 
   const matches = useMemo(() => {
     const n = q.trim().toLowerCase();
@@ -448,7 +451,7 @@ export default function Workspace({
               <optgroup key={g} label={`Generation ${g + 1}`}>
                 {branches.filter((b) => b.gen === g).map((b) => (
                   <option key={b.rootId} value={b.rootId}>
-                    {b.label} ({b.size})
+                    {b.title}{!b.title.includes(b.couple) ? ` — ${b.couple}` : ''} ({b.size})
                   </option>
                 ))}
               </optgroup>
@@ -552,11 +555,19 @@ export default function Workspace({
       {activeBranch && (
         <div className="branchbar">
           <span>
-            Showing the family of <b>{branchName}</b>
+            Showing <b>{branchName}</b>
+            {branchCouple && !branchName?.includes(branchCouple) && <> of {branchCouple}</>}
             <span className="hint"> · {view.persons.length} of {graph.persons.length} people</span>
           </span>
           <span className="spacer" />
-          <button className="btn sm ghost" onClick={() => exportJson(view, branchName)}>Export this family</button>
+          <label className="hint branch-toggle">
+            <input
+              type="checkbox" checked={branchMode === 'all'}
+              onChange={(e) => setBranchMode(e.target.checked ? 'all' : 'line')}
+            />
+            Include daughters&rsquo; children
+          </label>
+          <button className="btn sm ghost" onClick={() => exportJson(view, branchName && branchCouple && !branchName.includes(branchCouple) ? `${branchName} (${branchCouple})` : branchName)}>Export this family</button>
           <button className="btn sm" onClick={() => { setSelected(null); setBranch(null); }}>Show whole tree</button>
         </div>
       )}
@@ -682,7 +693,9 @@ export default function Workspace({
                     {branchGens.map((g) => (
                       <optgroup key={g} label={`Generation ${g + 1}`}>
                         {branches.filter((b) => b.gen === g).map((b) => (
-                          <option key={b.rootId} value={b.rootId}>{b.label} ({b.size})</option>
+                          <option key={b.rootId} value={b.rootId}>
+                            {b.title}{!b.title.includes(b.couple) ? ` — ${b.couple}` : ''} ({b.size})
+                          </option>
                         ))}
                       </optgroup>
                     ))}

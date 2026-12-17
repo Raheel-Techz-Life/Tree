@@ -128,7 +128,7 @@ export default function PersonPanel({
 
         {onShowFamily && (
           <button className="btn sm" style={{ width: '100%', marginTop: 12 }} onClick={onShowFamily}>
-            Show only {person.given_name.trim() || 'this person'}&rsquo;s family
+            Show only {person.given_name.trim() || 'this person'}&rsquo;s family line
           </button>
         )}
 
